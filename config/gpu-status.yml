@@ -1,0 +1,6 @@
+# Thresholds used by bin/gpu-status.
+# Values are whole numbers. Missing keys fall back to the defaults in the script.
+memory_warn_percent: 85
+memory_crit_percent: 95
+temp_warn_c: 75
+temp_crit_c: 85
