@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -u
+
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=../lib/gpu_sysfs.sh
+. "$SCRIPT_DIR/../lib/gpu_sysfs.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: gpu-status [options]
+
+Options:
+  --config PATH   Threshold YAML file (default: config/gpu-status.yml)
+  --json          Print a JSON object instead of one text line
+  --quiet         Hide output when the level is ok
+  --help          Show this help
+
+Environment:
+  GPU_SYSFS_ROOT  Override /sys/class/drm for tests or containers
+
+Exit codes: 0 ok, 1 warn, 2 crit, 3 no GPU or bad config.
+USAGE
+}
+
+die_config() {
+  printf 'gpu-status: %s\n' "$1" >&2
+  exit 3
+}
+
+config_path="$SCRIPT_DIR/../config/gpu-status.yml"
+json=0
+quiet=0
+
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    --config)
+      [ "$#" -ge 2 ] || die_config "--config needs a path"
+      config_path=$2
+      shift 2
+      ;;
+    --json)
+      json=1
+      shift
+      ;;
+    --quiet)
+      quiet=1
+      shift
+      ;;
+    --help)
+      usage
+      exit 0
+      ;;
+    *)
+      usage >&2
+      exit 3
+      ;;
+  esac
+done
+
+device=$(gpu_find_device) || {
+  if [ "$json" -eq 1 ]; then
+    printf '{"error":"no_gpu"}\n'
+  else
+    printf 'gpu-status: no GPU found under %s\n' "$(gpu_sysfs_root)" >&2
+  fi
+  exit 3
+}
+
+total_bytes=$(gpu_read_total_bytes "$device") || die_config "cannot read VRAM total"
+used_bytes=$(gpu_read_used_bytes "$device") || die_config "cannot read VRAM used"
+temp_millideg=$(gpu_read_temp_millideg "$device") || die_config "cannot read temperature"
+
+mem_warn=$(gpu_config_get memory_warn_percent 85 "$config_path")
+mem_crit=$(gpu_config_get memory_crit_percent 95 "$config_path")
+temp_warn=$(gpu_config_get temp_warn_c 75 "$config_path")
+temp_crit=$(gpu_config_get temp_crit_c 85 "$config_path")
+
+gpu_is_uint "$mem_warn" || die_config "memory_warn_percent is not a whole number"
+gpu_is_uint "$mem_crit" || die_config "memory_crit_percent is not a whole number"
+gpu_is_uint "$temp_warn" || die_config "temp_warn_c is not a whole number"
+gpu_is_uint "$temp_crit" || die_config "temp_crit_c is not a whole number"
+
+mem_pct=$(gpu_percent "$used_bytes" "$total_bytes")
+temp_c=$(( temp_millideg / 1000 ))
+total_mib=$(( total_bytes / 1048576 ))
+used_mib=$(( used_bytes / 1048576 ))
+
+mem_level=$(gpu_level_for "$mem_pct" "$mem_warn" "$mem_crit")
+temp_level=$(gpu_level_for "$temp_c" "$temp_warn" "$temp_crit")
+level=$(gpu_worst_level "$mem_level" "$temp_level")
+
+if [ "$json" -eq 1 ]; then
+  printf '{"gpu":0,"memory_used_mib":%s,"memory_total_mib":%s,"memory_percent":%s,"temp_c":%s,"level":"%s"}\n' "$used_mib" "$total_mib" "$mem_pct" "$temp_c" "$level"
+elif [ "$quiet" -eq 0 ] || [ "$level" != "ok" ]; then
+  printf 'GPU 0 memory %s MiB / %s MiB (%s%%) temp %s C [%s]\n' "$used_mib" "$total_mib" "$mem_pct" "$temp_c" "$level"
+fi
+
+case $level in
+  ok) exit 0 ;;
+  warn) exit 1 ;;
+  crit) exit 2 ;;
+esac
+exit 3
