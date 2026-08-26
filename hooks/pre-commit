@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -u
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+
+if [ ! -x "$ROOT/bin/gpu-status" ]; then
+  exit 0
+fi
+
+set +e
+"$ROOT/bin/gpu-status" --quiet >/dev/null 2>&1
+code=$?
+set -e
+
+if [ "$code" -eq 2 ]; then
+  printf 'pre-commit: GPU is at a critical threshold; commit blocked.\n' >&2
+  printf 'Run bin/gpu-status for details, or use git commit --no-verify.\n' >&2
+  exit 1
+fi
+
+exit 0
