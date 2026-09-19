@@ -26,11 +26,21 @@ temp_warn_c: 75
 temp_crit_c: 85
 YAML
 
+cat > "$TMP/bad.yml" <<'YAML'
+memory_warn_percent: many
+YAML
+
 make_card "$TMP/ok" 8589934592 5368709120 58000
 output=$(GPU_SYSFS_ROOT="$TMP/ok" "$ROOT/bin/gpu-status" --config "$TMP/config.yml")
 case $output in
   *"memory 5120 MiB / 8192 MiB (62%) temp 58 C [ok]"*) ;;
   *) fail "unexpected ok output: $output" ;;
+esac
+
+json=$(GPU_SYSFS_ROOT="$TMP/ok" "$ROOT/bin/gpu-status" --config "$TMP/config.yml" --json)
+case $json in
+  *'"level":"ok"'*) ;;
+  *) fail "json output did not report ok: $json" ;;
 esac
 
 make_card "$TMP/hot" 8589934592 8589934592 90000
@@ -39,5 +49,11 @@ GPU_SYSFS_ROOT="$TMP/hot" "$ROOT/bin/gpu-status" --config "$TMP/config.yml" >/de
 code=$?
 set -e
 [ "$code" -eq 2 ] || fail "expected critical exit code 2, got $code"
+
+set +e
+GPU_SYSFS_ROOT="$TMP/ok" "$ROOT/bin/gpu-status" --config "$TMP/bad.yml" >/dev/null 2>&1
+bad_code=$?
+set -e
+[ "$bad_code" -eq 3 ] || fail "expected bad config exit code 3, got $bad_code"
 
 printf 'all checks passed\n'
