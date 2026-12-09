@@ -42,6 +42,10 @@ case $json in
   *'"level":"ok"'*) ;;
   *) fail "json output did not report ok: $json" ;;
 esac
+case $json in
+  *'"temp_c":58'*) ;;
+  *) fail "json output did not include temperature: $json" ;;
+esac
 
 make_card "$TMP/hot" 8589934592 8589934592 90000
 set +e
